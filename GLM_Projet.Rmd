@@ -1,0 +1,121 @@
+---
+title: "GLM_Projet"
+author: "Nguyen Thi Hong Anh"
+date: "2026-04-26"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+```{r}
+# Load required packages and datasets
+library(CASdatasets)
+library(MASS)
+library(dplyr)
+library(ggplot2)
+
+data("freMTPL2freq")
+head(freMTPL2freq)
+```
+```{r}
+# How many rows and columns?
+dim(freMTPL2freq)
+
+# Check claim count distribution
+table(freMTPL2freq$ClaimNb)
+
+# Proportion of policies with 0, 1, 2, 3+ claims
+prop.table(table(freMTPL2freq$ClaimNb))
+
+# Summary of exposure (policy duration in years)
+summary(freMTPL2freq$Exposure)
+
+# A quick histogram of exposure
+hist(freMTPL2freq$Exposure, breaks = 20, 
+     main = "Distribution of policy exposure", 
+     xlab = "Exposure (years)")
+```
+```{r}
+names(freMTPL2freq)
+```
+```{r}
+# Poisson model with log link, offset = log(Exposure)
+poisson_model <- glm(ClaimNb ~ VehPower + VehAge + DrivAge + BonusMalus + Area,
+                     data = freMTPL2freq,
+                     family = poisson(link = "log"),
+                     offset = log(Exposure))
+summary(poisson_model)
+```
+
+
+```{r}
+# Compute dispersion parameter (residual deviance / df)
+dispersion_poisson <- summary(poisson_model)$deviance / summary(poisson_model)$df.residual
+dispersion_poisson
+# (since in this model has too much zeros, and very small fitted values 
+# -> deviance statistic is unreliable, should use Pearson dispersion)
+
+# Residual deviance and df
+summary(poisson_model)$deviance
+summary(poisson_model)$df.residual
+
+# Pearson chi-square / df
+pearson_chi2 <- sum(residuals(poisson_model, type = "pearson")^2)
+pearson_chi2 / summary(poisson_model)$df.residual
+
+# If dispersion > 1.2, we have overdispersion
+
+```
+
+```{r}
+# Negative binomial model (same predictors, same offset)
+nb_model <- glm.nb(ClaimNb ~ VehPower + VehAge + DrivAge + BonusMalus + Area + offset(log(Exposure)),
+                   data = freMTPL2freq)
+
+# Summarise the NB model
+summary(nb_model)
+
+# Compare AIC (lower is better)
+AIC(poisson_model, nb_model)
+```
+
+```{r}
+exp(coef(nb_model))
+```
+
+```{r}
+# Plot exponentiated coefficients with confidence intervals
+coef_nb <- exp(coef(nb_model))
+ci_nb <- exp(confint(nb_model))
+
+# Create a data frame for plotting
+plot_df <- data.frame(
+  variable = names(coef_nb),
+  estimate = coef_nb,
+  lower = ci_nb[,1],
+  upper = ci_nb[,2]
+)
+
+# Remove intercept
+plot_df <- plot_df[plot_df$variable != "(Intercept)",]
+
+# Plot
+ggplot(plot_df, aes(x = estimate, y = variable)) +
+  geom_point() +
+  geom_errorbarh(aes(xmin = lower, xmax = upper), height = 0.2) +
+  geom_vline(xintercept = 1, linetype = "dashed", color = "red") +
+  labs(title = "Rating factors (multiplicative effects)",
+       x = "exp(coef) – factor on claim rate",
+       y = "Variable") +
+  theme_minimal()
+```
+
+```{r}
+# Theta parameter (dispersion) in NB
+summary(nb_model)$theta
+
+# Deviance-based dispersion (should be close to 1 now)
+summary(nb_model)$deviance / summary(nb_model)$df.residual
+```
